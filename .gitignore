@@ -1,0 +1,19 @@
+# Chrome / CDP profiles
+dev/chrome-*/
+dev/chrome-profile*/
+
+# Generated screenshots and deployment copies
+dev/*.png
+dev/deployed.html
+
+# One-off deployment helpers
+dev/update-*.py
+dev/fix-*.py
+dev/add-shape-journal.py
+dev/server-policy/*.bak-*
+dev/server-policy/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.log
