@@ -93,6 +93,14 @@ function computeView() {
   const ox = (narrow ? 12 : 36) + (availW - W * scale) / 2;
   const oy = topPad + (availH - H * scale) / 2;
   view = { scale, ox, oy };
+  layoutShapeTray();
+}
+
+function layoutShapeTray() {
+  const tray = document.getElementById('shape-tray');
+  if (!tray) return;
+  tray.style.left = (view.ox + W * view.scale * 0.5) + 'px';
+  tray.style.top = Math.max(8, view.oy - 60) + 'px';
 }
 
 function screenToWorld(sx, sy) {
@@ -909,6 +917,25 @@ addBtn.addEventListener('click', () => {
   prepareBody(b);
   rebuildVolumes();
   setTimeout(updateAddButton, 700);
+});
+
+const SHAPE_RADII = {
+  rect: 104, square: 96, plank: 100,
+  triangle: 106, right: 100, G: 100
+};
+const shapeTrayEl = document.getElementById('shape-tray');
+shapeTrayEl.addEventListener('click', (e) => {
+  const btn = e.target.closest ? e.target.closest('.shape-btn') : null;
+  if (!btn) return;
+  if (sim.bodies.length >= sim.maxBodies) return;
+  const kind = btn.dataset.shape;
+  const radius = SHAPE_RADII[kind] || 100;
+  const x = W * 0.5 + (sim.rng() - 0.5) * W * 0.36;
+  const b = sim.spawnStoneAt(x, -160, radius, kind);
+  if (!b) return;
+  prepareBody(b);
+  rebuildVolumes();
+  btn.blur();
 });
 
 function resetScene() {

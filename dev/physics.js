@@ -66,7 +66,8 @@ function polygonCentroid(pts) {
 /* Random convex stone with 3..8 visual corners.  The hull is stretched,
    rotated and then resampled along its edges to 96 simulation points, so
    the rendered shape has only the hull corners as visible vertices. */
-function makeOutline(radius, rng) {
+function makeOutline(radius, rng, kind) {
+  if (kind) return makeSimpleOutline(kind, radius);
   const aspect = 0.48 + rng() * 0.80;
   const rot = rng() * TAU;
   const target = 3 + Math.floor(rng() * 6); // 3..8
@@ -98,6 +99,41 @@ function makeOutline(radius, rng) {
     p.x = co * x - si * y;
     p.y = si * x + co * y;
   }
+  if (polygonArea(pts) < 0) pts.reverse();
+  return pts;
+}
+
+/* Explicit shapes for the clickable tray above the glass.  They keep
+   their visible corners sharp; the extra points are subdivisions. */
+function makeSimpleOutline(kind, radius) {
+  let hull;
+  const r = radius;
+  if (kind === 'square') {
+    const s = r * 1.7;
+    hull = [{ x: -s / 2, y: -s / 2 }, { x: s / 2, y: -s / 2 },
+            { x: s / 2, y: s / 2 }, { x: -s / 2, y: s / 2 }];
+  } else if (kind === 'plank') {
+    const w = r * 2.5, h = r * 0.8;
+    hull = [{ x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 },
+            { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 }];
+  } else if (kind === 'triangle') {
+    hull = [{ x: 0, y: -r }, { x: r * 0.95, y: r * 0.85 },
+            { x: -r * 0.95, y: r * 0.85 }];
+  } else if (kind === 'right') {
+    hull = [{ x: -r * 0.95, y: -r * 0.8 }, { x: r * 0.95, y: -r * 0.8 },
+            { x: -r * 0.95, y: r * 0.9 }];
+  } else if (kind === 'G') {
+    const w = r * 1.9, h = r * 1.9, t = r * 0.65;
+    hull = [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: t },
+            { x: t, y: t }, { x: t, y: h }, { x: 0, y: h }];
+  } else {
+    const w = r * 2.1, h = r * 1.25;
+    hull = [{ x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 },
+            { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 }];
+  }
+  let pts = subdividePolygon(hull, 96);
+  const c = polygonCentroid(pts);
+  for (const p of pts) { p.x -= c.x; p.y -= c.y; }
   if (polygonArea(pts) < 0) pts.reverse();
   return pts;
 }
@@ -650,8 +686,8 @@ class Sim {
     return safe;
   }
 
-  spawnStoneAt(x, y, radius) {
-    const outline = makeOutline(radius, this.rng);
+  spawnStoneAt(x, y, radius, kind) {
+    const outline = makeOutline(radius, this.rng, kind);
     y = this.safeYForOutline(outline, x, y);
     const stone = new Stone(
       outline, x, y,
