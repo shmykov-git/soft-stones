@@ -63,49 +63,41 @@ function polygonCentroid(pts) {
 }
 
 /* ---------- procedural stone outline (convex, boulder-like) ---------- */
-/* Random stone: superellipse base + low-frequency wobble + optional
-   radial dents.  Some stones are elongated, some are concave; every one
-   is a simple star-shaped loop with 96 boundary points. */
+/* Random convex stone with 3..8 visual corners.  The hull is stretched,
+   rotated and then resampled along its edges to 96 simulation points, so
+   the rendered shape has only the hull corners as visible vertices. */
 function makeOutline(radius, rng) {
-  const n = 96;
-  const aspect = 0.52 + rng() * 0.78;
-  const power = 2.2 + rng() * 6.4;
+  const aspect = 0.48 + rng() * 0.80;
   const rot = rng() * TAU;
-  const wobble = 0.025 + rng() * 0.085;
-  const harm = 2 + Math.floor(rng() * 3);
-  const phase = rng() * TAU;
-  const dentCount = rng() < 0.55 ? 1 + (rng() < 0.35 ? 1 : 0) : 0;
-  const dents = [];
-  for (let k = 0; k < dentCount; k++) {
-    dents.push({
-      angle: rng() * TAU,
-      width: 0.22 + rng() * 0.42,
-      depth: 0.18 + rng() * 0.28
-    });
-  }
-  const co = Math.cos(rot), si = Math.sin(rot);
-  const pts = [];
-  for (let i = 0; i < n; i++) {
-    const theta = (i / n) * TAU;
-    const ca = Math.cos(theta), sa = Math.sin(theta);
-    const ex = Math.sign(ca) * Math.pow(Math.abs(ca), 2 / power);
-    const ey = Math.sign(sa) * Math.pow(Math.abs(sa), 2 / power);
-    let r = 1 + wobble * Math.sin(harm * theta + phase)
-              + 0.45 * wobble * Math.sin((harm + 2) * theta + phase * 1.7);
-    for (const d of dents) {
-      let delta = theta - d.angle;
-      delta = Math.atan2(Math.sin(delta), Math.cos(delta));
-      if (Math.abs(delta) < d.width) {
-        const q = Math.cos((delta / d.width) * Math.PI * 0.5);
-        r *= 1 - d.depth * q * q;
-      }
+  const target = 3 + Math.floor(rng() * 6); // 3..8
+  let hull = null;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const pts = [];
+    for (let k = 0; k < target; k++) {
+      const a = (k / target) * TAU + (rng() - 0.5) * (TAU / target) * 0.65;
+      const rr = radius * (0.72 + rng() * 0.46);
+      pts.push({ x: Math.cos(a) * rr, y: Math.sin(a) * rr * aspect });
     }
-    const x = ex * radius * r;
-    const y = ey * radius * aspect * r;
-    pts.push({ x: co * x - si * y, y: si * x + co * y });
+    const h = convexHull(pts);
+    if (h.length >= 3 && h.length <= 8) { hull = h; break; }
+    if (!hull) hull = h;
   }
+  if (!hull || hull.length < 3) {
+    const a = rng() * TAU;
+    hull = [
+      { x: Math.cos(a) * radius, y: Math.sin(a) * radius * aspect },
+      { x: Math.cos(a + 2.1) * radius, y: Math.sin(a + 2.1) * radius * aspect },
+      { x: Math.cos(a + 4.2) * radius, y: Math.sin(a + 4.2) * radius * aspect }
+    ];
+  }
+  let pts = subdividePolygon(hull, 96);
   const c = polygonCentroid(pts);
-  for (const p of pts) { p.x -= c.x; p.y -= c.y; }
+  const co = Math.cos(rot), si = Math.sin(rot);
+  for (const p of pts) {
+    const x = p.x - c.x, y = p.y - c.y;
+    p.x = co * x - si * y;
+    p.y = si * x + co * y;
+  }
   if (polygonArea(pts) < 0) pts.reverse();
   return pts;
 }
