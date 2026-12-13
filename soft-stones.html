@@ -2014,7 +2014,7 @@ class Sim {
         const hp = B.hull, M = B.hullN;
         if (M < 3) continue;
 
-        let hx = 0, hy = 0, hnx = 0, hny = 0, hqx = 0, hqy = 0;
+        let hx = 0, hy = 0, hnx = 0, hny = 0;
         const testPoint = (x, y) => {
           let bestD2 = Infinity, bestX = 0, bestY = 0, inside = false;
           for (let i = 0, j = M - 1; i < M; j = i++) {
@@ -2043,7 +2043,6 @@ class Sim {
           const dl = Math.hypot(dx, dy);
           if (dl > maxC) { dx *= maxC / dl; dy *= maxC / dl; }
           hx = dx; hy = dy; hnx = nx; hny = ny;
-          hqx = bestX; hqy = bestY;
           return true;
         };
 
@@ -2057,19 +2056,8 @@ class Sim {
           B._touching = true;
           A._extContact = true;
           B._extContact = true;
-          let bj = 0, bd = Infinity;
-          for (let q = 0; q < B.N; q++) {
-            const ddx = B.px[q] - hqx, ddy = B.py[q] - hqy;
-            const dd = ddx * ddx + ddy * ddy;
-            if (dd < bd) { bd = dd; bj = q; }
-          }
-          const wa = A.invMass[k], wb = B.invMass[bj];
-          const aShare = wa / (wa + wb || 1);
-          const bShare = 1 - aShare;
-          A.px[k] += hx * cf * aShare;
-          A.py[k] += hy * cf * aShare;
-          B.px[bj] -= hx * cf * bShare;
-          B.py[bj] -= hy * cf * bShare;
+          A.px[k] += hx * cf;
+          A.py[k] += hy * cf;
           const tx = -hny, ty = hnx;
           const slip = (A.px[k] - A.prevX[k]) * tx + (A.py[k] - A.prevY[k]) * ty;
           A.px[k] -= tx * slip * fric;
@@ -2088,22 +2076,10 @@ class Sim {
           B._touching = true;
           A._extContact = true;
           B._extContact = true;
-          let bj = 0, bd = Infinity;
-          for (let q = 0; q < B.N; q++) {
-            const ddx = B.px[q] - hqx, ddy = B.py[q] - hqy;
-            const dd = ddx * ddx + ddy * ddy;
-            if (dd < bd) { bd = dd; bj = q; }
-          }
-          const wa = (A.invMass[i] + A.invMass[j]) * 0.5;
-          const wb = B.invMass[bj];
-          const aShare = wa / (wa + wb || 1);
-          const bShare = 1 - aShare;
-          A.px[i] += hx * 0.35 * aShare;
-          A.py[i] += hy * 0.35 * aShare;
-          A.px[j] += hx * 0.35 * aShare;
-          A.py[j] += hy * 0.35 * aShare;
-          B.px[bj] -= hx * 0.35 * bShare;
-          B.py[bj] -= hy * 0.35 * bShare;
+          A.px[i] += hx * 0.35;
+          A.py[i] += hy * 0.35;
+          A.px[j] += hx * 0.35;
+          A.py[j] += hy * 0.35;
         }
       }
     }
