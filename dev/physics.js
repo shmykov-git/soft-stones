@@ -797,7 +797,7 @@ class Sim {
         const hold = b.massCentroid();
         b._holdCX = hold.x;
         b._holdCY = hold.y;
-        b._holdVX = b._freeVX + g * h;
+        b._holdVX = b._freeVX;
         b._holdVY = b._freeVY + g * h;
         b._hadExtContact = !!b._extContact;
         b._extContact = false;
