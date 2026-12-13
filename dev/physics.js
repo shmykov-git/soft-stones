@@ -302,6 +302,23 @@ class Stone {
     this.collisionCount = 0;
     this.hull = null;
     this.hullN = 0;
+
+    // invisible base structure: follows the visible points and carries
+    // per-vertex signed wedge areas (negative at reflex vertices)
+    this.baseX = new Float32Array(N);
+    this.baseY = new Float32Array(N);
+    this.areaMass = new Float32Array(N);
+    this.rawMass = new Float32Array(N);
+    this.mass = new Float32Array(N);
+    this.invMass = new Float32Array(N);
+    this.baseCenterX = 0;
+    this.baseCenterY = 0;
+    this.rawMassTotal = 0;
+    this.avgInvMass = 1;
+    this.syncBase();
+    this.recomputeRawMass();
+    this.mass.fill(1);
+    this.invMass.fill(1);
   }
 
   computeArea() {
@@ -328,6 +345,67 @@ class Stone {
     let cx = 0, cy = 0;
     for (let i = 0; i < this.N; i++) { cx += this.px[i]; cy += this.py[i]; }
     return { x: cx / this.N, y: cy / this.N };
+  }
+
+  syncBase() {
+    const n = this.N;
+    this.baseX.set(this.px);
+    this.baseY.set(this.py);
+  }
+
+  /* Signed mass of each vertex = two triangles (center, prev, i) and
+     (center, i, next).  Reflex vertices of concave polygons get a
+     negative signed value; the signed sum equals the base polygon area. */
+  recomputeRawMass() {
+    const n = this.N, bx = this.baseX, by = this.baseY;
+    let cx = 0, cy = 0;
+    for (let i = 0; i < n; i++) { cx += bx[i]; cy += by[i]; }
+    cx /= n; cy /= n;
+    this.baseCenterX = cx;
+    this.baseCenterY = cy;
+    let total = 0;
+    let signed = 0;
+    for (let i = 0; i < n; i++) {
+      const a = (i - 1 + n) % n, b = (i + 1) % n;
+      const t1 = 0.5 * ((bx[a] - cx) * (by[i] - cy) - (by[a] - cy) * (bx[i] - cx));
+      const t2 = 0.5 * ((bx[i] - cx) * (by[b] - cy) - (by[i] - cy) * (bx[b] - cx));
+      const w = t1 + t2;
+      this.areaMass[i] = w;
+      signed += w;
+      const m = Math.max(1e-4, Math.abs(w));
+      this.rawMass[i] = m;
+      total += m;
+    }
+    this.rawMassTotal = total;
+    this.baseSignedArea = signed;
+  }
+
+  applyMassNorm(norm) {
+    const n = this.N;
+    const scale = norm > 1e-9 ? 1 / norm : 1;
+    let sumInv = 0;
+    for (let i = 0; i < n; i++) {
+      const m = Math.max(0.25, Math.min(4, this.rawMass[i] * scale));
+      this.mass[i] = m;
+      this.invMass[i] = 1 / m;
+      sumInv += 1 / m;
+    }
+    this.avgInvMass = sumInv / n;
+  }
+
+  massCentroid() {
+    let m = 0, cx = 0, cy = 0;
+    for (let i = 0; i < this.N; i++) {
+      const w = this.mass[i];
+      m += w;
+      cx += this.px[i] * w;
+      cy += this.py[i] * w;
+    }
+    if (m < 1e-9) {
+      const c = this.centroid();
+      return c;
+    }
+    return { x: cx / m, y: cy / m };
   }
 
   bakeRestShape() {
@@ -488,6 +566,8 @@ class Sim {
 
   reset(nStones = 3, warmup = 0) {
     this.bodies = [];
+    this.massNorm = 0;
+    this._massDirty = true;
     this.paletteCursor = 0;
     this.time = 0;
     this.field = 0;
@@ -529,6 +609,7 @@ class Sim {
     );
     this.paletteCursor++;
     this.bodies.push(stone);
+    this._massDirty = true;
     return stone;
   }
 
@@ -540,6 +621,7 @@ class Sim {
       this.seed + (++this.stoneSerial) * 613
     );
     this.bodies.push(stone);
+    this._massDirty = true;
     return stone;
   }
 
@@ -569,12 +651,14 @@ class Sim {
     const stone = new Stone(outline, bestX, y, PALETTES[this.paletteCursor % PALETTES.length], this.seed + (++this.stoneSerial) * 613);
     this.paletteCursor++;
     this.bodies.push(stone);
+    this._massDirty = true;
     return stone;
   }
 
   removeStone() {
     if (this.bodies.length <= 1) return;
     this.bodies.pop();
+    this._massDirty = true;
   }
 
   setField(on) {
@@ -605,6 +689,36 @@ class Sim {
     }
   }
 
+  /* One constant per scene: mean raw vertex mass over every stone. */
+  recomputeMassNorm() {
+    let total = 0, count = 0;
+    for (const b of this.bodies) {
+      b.recomputeRawMass();
+      total += b.rawMassTotal;
+      count += b.N;
+    }
+    this.massNorm = count > 0 ? total / count : 1;
+    for (const b of this.bodies) b.applyMassNorm(this.massNorm);
+    // after the stability clamp, restore the exact scene mean of 1
+    let massSum = 0, massCount = 0;
+    for (const b of this.bodies) {
+      for (let i = 0; i < b.N; i++) { massSum += b.mass[i]; massCount++; }
+    }
+    const mean = massCount > 0 ? massSum / massCount : 1;
+    if (mean > 1e-9) {
+      for (const b of this.bodies) {
+        let sumInv = 0;
+        for (let i = 0; i < b.N; i++) {
+          b.mass[i] /= mean;
+          b.invMass[i] = 1 / b.mass[i];
+          sumInv += b.invMass[i];
+        }
+        b.avgInvMass = sumInv / b.N;
+      }
+    }
+    this._massDirty = false;
+  }
+
   step(dt, silent) {
     dt = Math.min(dt, 1 / 30);
     this.time += dt;
@@ -614,6 +728,8 @@ class Sim {
     const field = this.field;
     const solid = 1 - field;
     const P = this.params;
+
+    if (this._massDirty || !this.massNorm) this.recomputeMassNorm();
 
     const h = dt / this.substeps;
     const g = P.gravity * this.gravity;
@@ -732,10 +848,15 @@ class Sim {
         const maxL = R[e] * this.params.maxStretch;
         if (len < maxL) C *= 0.35;
       }
-      const corr = (-k * C) / (2 * len);
-      dx *= corr; dy *= corr;
-      p[i] -= dx; q[i] -= dy;
-      p[j] += dx; q[j] += dy;
+      const wi = b.invMass[i], wj = b.invMass[j];
+      const ws = wi + wj;
+      if (ws < 1e-9) continue;
+      const corr = (-k * C) / ws;
+      const ux = dx / len, uy = dy / len;
+      p[i] -= corr * wi * ux;
+      q[i] -= corr * wi * uy;
+      p[j] += corr * wj * ux;
+      q[j] += corr * wj * uy;
     }
   }
 
@@ -758,13 +879,13 @@ class Sim {
       const prev = (i - 1 + n) % n, next = (i + 1) % n;
       gx[i] = 0.5 * (q[next] - q[prev]);
       gy[i] = 0.5 * (p[prev] - p[next]);
-      denom += gx[i] * gx[i] + gy[i] * gy[i];
+      denom += b.invMass[i] * (gx[i] * gx[i] + gy[i] * gy[i]);
     }
     if (denom < 1e-9) return;
     let lambda = (-k * C) / denom;
     const maxMove = 6;
     for (let i = 0; i < n; i++) {
-      const mx = lambda * gx[i], my = lambda * gy[i];
+      const mx = lambda * b.invMass[i] * gx[i], my = lambda * b.invMass[i] * gy[i];
       const m = Math.hypot(mx, my);
       if (m > maxMove) {
         p[i] += mx * maxMove / m;
@@ -800,14 +921,14 @@ class Sim {
   solveShape(b, k) {
     const p = b.px, q = b.py, rx = b.restX, ry = b.restY;
     const n = b.N;
-    let cx = 0, cy = 0;
-    for (let i = 0; i < n; i++) { cx += p[i]; cy += q[i]; }
-    cx /= n; cy /= n;
+    const mc = b.massCentroid();
+    const cx = mc.x, cy = mc.y;
     let dot = 0, crs = 0;
     for (let i = 0; i < n; i++) {
       const ddx = p[i] - cx, ddy = q[i] - cy;
-      dot += rx[i] * ddx + ry[i] * ddy;
-      crs += rx[i] * ddy - ry[i] * ddx;
+      const w = b.mass[i];
+      dot += w * (rx[i] * ddx + ry[i] * ddy);
+      crs += w * (rx[i] * ddy - ry[i] * ddx);
     }
     const theta = Math.atan2(crs, dot);
     const co = Math.cos(theta), si = Math.sin(theta);
