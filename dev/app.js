@@ -19,11 +19,11 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const baseSeed = 20260501;
 
 const DROP_SPECS = [
-  { r: 160, dx: 0, y: -160 },
-  { r: 141, dx: -150, y: -160 },
-  { r: 123, dx: 150, y: -160 },
-  { r: 136, dx: -75, y: -160 },
-  { r: 114, dx: 75, y: -160 }
+  { r: 160, dx: 0, y: -160, shape: 'G' },
+  { r: 141, dx: -150, y: -160, shape: 'rect' },
+  { r: 123, dx: 150, y: -160, shape: 'G' },
+  { r: 136, dx: -75, y: -160, shape: 'rect' },
+  { r: 114, dx: 75, y: -160, shape: 'G' }
 ];
 const DROP_INTERVAL = 600;
 
@@ -997,7 +997,7 @@ function updateIntro() {
       sim.time >= dropIndex * (DROP_INTERVAL / 1000) - 1e-9) {
     const spec = DROP_SPECS[dropIndex];
     dropIndex++;
-    const stone = sim.spawnStoneAt(W * 0.5 + spec.dx, spec.y, spec.r);
+    const stone = sim.spawnStoneAt(W * 0.5 + spec.dx, spec.y, spec.r, spec.shape);
     prepareBody(stone);
     rebuildVolumes();
     if (dropIndex === DROP_SPECS.length) {

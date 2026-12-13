@@ -63,8 +63,35 @@ function polygonCentroid(pts) {
 }
 
 /* ---------- procedural stone outline (convex, boulder-like) ---------- */
-function makeOutline(radius, rng) {
-  return rng() < 0.5 ? makeRectOutline(radius, rng) : makeLOutline(radius, rng);
+function makeOutline(radius, rng, kind) {
+  if (kind === 'G') return makeGOutline(radius, rng);
+  if (kind === 'rect') return makeRectOutline(radius, rng);
+  return rng() < 0.5 ? makeRectOutline(radius, rng) : makeGOutline(radius, rng);
+}
+
+/* Non-convex right-angled "G" (really any L/C-like notch).  No corner
+   fillet: the user's convention is a right-angled concave figure. */
+function makeGOutline(radius, rng) {
+  const w = radius * (1.45 + rng() * 0.30);
+  const h = radius * (1.35 + rng() * 0.30);
+  const t = Math.min(w, h) * (0.34 + rng() * 0.12);
+  let pts = [
+    { x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: t },
+    { x: t, y: t }, { x: t, y: h }, { x: 0, y: h }
+  ];
+  if (rng() < 0.5) pts = pts.map(p => ({ x: w - p.x, y: p.y }));
+  if (rng() < 0.5) pts = pts.map(p => ({ x: p.x, y: h - p.y }));
+  pts = subdividePolygon(pts, 96);
+  const c = polygonCentroid(pts);
+  const rot = rng() * TAU;
+  const co = Math.cos(rot), si = Math.sin(rot);
+  for (const p of pts) {
+    const x = p.x - c.x, y = p.y - c.y;
+    p.x = co * x - si * y;
+    p.y = si * x + co * y;
+  }
+  if (polygonArea(pts) < 0) pts.reverse();
+  return pts;
 }
 
 function makeRectOutline(radius, rng) {
@@ -640,8 +667,8 @@ class Sim {
     return safe;
   }
 
-  spawnStoneAt(x, y, radius) {
-    const outline = makeOutline(radius, this.rng);
+  spawnStoneAt(x, y, radius, kind) {
+    const outline = makeOutline(radius, this.rng, kind);
     y = this.safeYForOutline(outline, x, y);
     const stone = new Stone(
       outline, x, y,
