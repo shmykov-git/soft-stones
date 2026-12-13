@@ -1003,14 +1003,9 @@ function updateIntro() {
     if (dropIndex === DROP_SPECS.length) {
       state.introActive = false;
       autoArmed = true;
-      closeAt = sim.time + 2.5;
       autoAt = sim.time + 5.0;
       setFieldUI();
     }
-  }
-  if (closeAt && sim.time >= closeAt) {
-    sim.topOpen = false;
-    closeAt = 0;
   }
   if (autoAt && sim.time >= autoAt) {
     autoAt = 0;

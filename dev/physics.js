@@ -412,6 +412,22 @@ class Stone {
     return { x: cx / m, y: cy / m };
   }
 
+  massVelocity() {
+    let m = 0, vx = 0, vy = 0;
+    for (let i = 0; i < this.N; i++) {
+      const w = this.mass[i];
+      m += w;
+      vx += this.vx[i] * w;
+      vy += this.vy[i] * w;
+    }
+    if (m < 1e-9) {
+      let sx = 0, sy = 0;
+      for (let i = 0; i < this.N; i++) { sx += this.vx[i]; sy += this.vy[i]; }
+      return { x: sx / this.N, y: sy / this.N };
+    }
+    return { x: vx / m, y: vy / m };
+  }
+
   bakeRestShape() {
     const c = this.centroid();
     this.centerX = c.x;
@@ -604,8 +620,29 @@ class Sim {
     for (const b of this.bodies) b.updateStats();
   }
 
+  safeYForOutline(outline, x, y) {
+    let minY = Infinity, maxY = -Infinity;
+    let minX = Infinity, maxX = -Infinity;
+    for (const p of outline) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    let safe = y;
+    const margin = 4;
+    for (const b of this.bodies) {
+      const bb = b.bbox();
+      if (x + maxX < bb.minX + margin || x + minX > bb.maxX - margin) continue;
+      const above = bb.minY - margin - maxY;
+      if (above < safe) safe = above;
+    }
+    return safe;
+  }
+
   spawnStoneAt(x, y, radius) {
     const outline = makeOutline(radius, this.rng);
+    y = this.safeYForOutline(outline, x, y);
     const stone = new Stone(
       outline, x, y,
       PALETTES[this.paletteCursor % PALETTES.length],
@@ -619,6 +656,7 @@ class Sim {
 
   spawnCircleAt(x, y, radius, paletteIndex = 0) {
     const outline = makeCircleOutline(radius, 64);
+    y = this.safeYForOutline(outline, x, y);
     const stone = new Stone(
       outline, x, y,
       PALETTES[paletteIndex % PALETTES.length],
@@ -651,7 +689,7 @@ class Sim {
       }
       if (score > bestScore) { bestScore = score; bestX = x; }
     }
-    const y = 8 - minY;
+    const y = this.safeYForOutline(outline, bestX, 8 - minY);
     const stone = new Stone(outline, bestX, y, PALETTES[this.paletteCursor % PALETTES.length], this.seed + (++this.stoneSerial) * 613);
     this.paletteCursor++;
     this.bodies.push(stone);
@@ -806,26 +844,22 @@ class Sim {
 
       for (const b of this.bodies) {
         const p = b.px, q = b.py, vx = b.vx, vy = b.vy;
-        let mvx = 0, mvy = 0;
         for (let i = 0; i < b.N; i++) {
           vx[i] = (p[i] - b.prevX[i]) / h;
           vy[i] = (q[i] - b.prevY[i]) / h;
-          mvx += vx[i]; mvy += vy[i];
         }
-        mvx /= b.N; mvy /= b.N;
-        const actualMvx = mvx, actualMvy = mvy;
-        if (!b._hadExtContact && !b._extContact) {
-          mvx = b._holdVX;
-          mvy = b._holdVY;
-        }
+        const com0 = b.massVelocity();
+        const free = !b._hadExtContact && !b._extContact;
+        const targetX = free ? b._holdVX : com0.x;
+        let targetY = free ? b._holdVY : com0.y;
         // solid contacts must not throw the whole stone upward
-        const clampUp = solid > 0.5 && b._touching && mvy < 0;
+        const clampUp = solid > 0.5 && b._touching && targetY < 0;
+        if (clampUp) targetY = 0;
         const d = Math.exp(-viscK * h);
         const MAXV = 4000;
         for (let i = 0; i < b.N; i++) {
-          vx[i] = mvx + (vx[i] - mvx) * d;
-          vy[i] = mvy + (vy[i] - mvy) * d;
-          if (clampUp) vy[i] -= mvy;
+          vx[i] = targetX + (vx[i] - com0.x) * d;
+          vy[i] = targetY + (vy[i] - com0.y) * d;
           if (vx[i] > MAXV) vx[i] = MAXV; else if (vx[i] < -MAXV) vx[i] = -MAXV;
           if (vy[i] > MAXV) vy[i] = MAXV; else if (vy[i] < -MAXV) vy[i] = -MAXV;
           // inelastic normal response at the container walls: no bounce
@@ -840,12 +874,13 @@ class Sim {
             vy[i] *= 0.99;
           }
         }
-        if (!b._hadExtContact && !b._extContact) {
+        if (free) {
           b._freeVX = b._holdVX;
           b._freeVY = b._holdVY;
         } else {
-          b._freeVX = actualMvx;
-          b._freeVY = actualMvy;
+          const finalCom = b.massVelocity();
+          b._freeVX = finalCom.x;
+          b._freeVY = finalCom.y;
         }
       }
     }
