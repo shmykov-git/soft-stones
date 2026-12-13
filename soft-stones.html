@@ -1381,6 +1381,9 @@ class Sim {
           p[i] += vx[i] * h;
           q[i] += vy[i] * h;
         }
+        const hold = b.massCentroid();
+        b._holdCX = hold.x;
+        b._holdCY = hold.y;
       }
 
       for (let it = 0; it < this.iterations; it++) {
@@ -1401,9 +1404,23 @@ class Sim {
       if (field > 0.01) {
         for (const b of this.bodies) this.relaxCurvature(b);
       }
-      for (const b of this.bodies) b.buildHull();
       for (const b of this.bodies) b._touching = false;
       if (P.selfContact) for (const b of this.bodies) this.solveSelfContact(b);
+
+      // Internal forces may deform and rotate a free stone, but must not
+      // translate its center of mass.  Gravity is the only translation.
+      for (const b of this.bodies) {
+        const c = b.massCentroid();
+        const dx = b._holdCX - c.x;
+        const dy = b._holdCY - c.y;
+        if (Math.abs(dx) < 1e-7 && Math.abs(dy) < 1e-7) continue;
+        for (let i = 0; i < b.N; i++) {
+          b.px[i] += dx;
+          b.py[i] += dy;
+        }
+      }
+
+      for (const b of this.bodies) b.buildHull();
       if (P.particleContacts) this.solveParticleContacts();
       this.solveContactHulls();
       this.solveWalls();
