@@ -290,6 +290,7 @@ function prepareBody(b) {
   b._jit = new Float32Array(512);
   for (let i = 0; i < 512; i++) b._jit[i] = rnd() - 0.5;
   b._prepared = true;
+  b._preparedN = b.N;
 }
 
 /* ------------------------------------------------------------------ */
@@ -336,7 +337,7 @@ function drawFloorShadow(b, info) {
 }
 
 function drawStone(b, t) {
-  if (!b._prepared) prepareBody(b);
+  if (!b._prepared || b._preparedN !== b.N) prepareBody(b);
   const M = b._M;
   const poly = b._poly;
   for (let i = 0; i < M; i++) {
@@ -768,7 +769,7 @@ function render(t) {
 
   const order = sim.bodies.slice().sort((a, b) => b.restTotalArea - a.restTotalArea);
   for (const b of order) {
-    if (!b._prepared) prepareBody(b);
+    if (!b._prepared || b._preparedN !== b.N) prepareBody(b);
     const info = polyInfo(b.resample(b._M, b._poly), b._M);
     drawFloorShadow(b, info);
   }
@@ -1069,6 +1070,15 @@ function frame(now) {
     guard++;
   }
   if (guard === 4) accum = 0;
+
+  let topologyChanged = false;
+  for (const b of sim.bodies) {
+    if (!b._prepared || b._preparedN !== b.N) {
+      prepareBody(b);
+      topologyChanged = true;
+    }
+  }
+  if (topologyChanged) rebuildVolumes();
 
   updateIntro();
   render(now / 1000);
