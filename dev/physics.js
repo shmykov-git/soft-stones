@@ -315,6 +315,10 @@ class Stone {
     this.baseCenterY = 0;
     this.rawMassTotal = 0;
     this.avgInvMass = 1;
+    this._extContact = false;
+    this._hadExtContact = false;
+    this._freeVX = 0;
+    this._freeVY = 0;
     this.syncBase();
     this.recomputeRawMass();
     this.mass.fill(1);
@@ -755,6 +759,10 @@ class Sim {
         const hold = b.massCentroid();
         b._holdCX = hold.x;
         b._holdCY = hold.y;
+        b._holdVX = b._freeVX + g * h;
+        b._holdVY = b._freeVY + g * h;
+        b._hadExtContact = !!b._extContact;
+        b._extContact = false;
       }
 
       for (let it = 0; it < this.iterations; it++) {
@@ -805,6 +813,11 @@ class Sim {
           mvx += vx[i]; mvy += vy[i];
         }
         mvx /= b.N; mvy /= b.N;
+        const actualMvx = mvx, actualMvy = mvy;
+        if (!b._hadExtContact && !b._extContact) {
+          mvx = b._holdVX;
+          mvy = b._holdVY;
+        }
         // solid contacts must not throw the whole stone upward
         const clampUp = solid > 0.5 && b._touching && mvy < 0;
         const d = Math.exp(-viscK * h);
@@ -826,6 +839,13 @@ class Sim {
             vx[i] = 0;
             vy[i] *= 0.99;
           }
+        }
+        if (!b._hadExtContact && !b._extContact) {
+          b._freeVX = b._holdVX;
+          b._freeVY = b._holdVY;
+        } else {
+          b._freeVX = actualMvx;
+          b._freeVY = actualMvy;
         }
       }
     }
@@ -1259,6 +1279,8 @@ class Sim {
           if (!testPoint(x, y)) continue;
           A._touching = true;
           B._touching = true;
+          A._extContact = true;
+          B._extContact = true;
           A.px[k] += hx * cf;
           A.py[k] += hy * cf;
           const tx = -hny, ty = hnx;
@@ -1277,6 +1299,8 @@ class Sim {
           if (!testPoint(mx, my)) continue;
           A._touching = true;
           B._touching = true;
+          A._extContact = true;
+          B._extContact = true;
           A.px[i] += hx * 0.35;
           A.py[i] += hy * 0.35;
           A.px[j] += hx * 0.35;
@@ -1298,19 +1322,23 @@ class Sim {
           q[i] = h - 1;
           p[i] -= (p[i] - rvx[i]) * fric;
           b._touching = true;
+          b._extContact = true;
         } else if (!openTop && q[i] < 1) {
           q[i] = 1;
           p[i] -= (p[i] - rvx[i]) * fric;
           b._touching = true;
+          b._extContact = true;
         }
         if (p[i] < 1) {
           p[i] = 1;
           q[i] -= (q[i] - rvy[i]) * fric;
           b._touching = true;
+          b._extContact = true;
         } else if (p[i] > w - 1) {
           p[i] = w - 1;
           q[i] -= (q[i] - rvy[i]) * fric;
           b._touching = true;
+          b._extContact = true;
         }
       }
     }
