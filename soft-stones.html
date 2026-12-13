@@ -1059,6 +1059,7 @@ class Stone {
     this._hadExtContact = false;
     this._freeVX = 0;
     this._freeVY = 0;
+    this.maxN = 160;
     this.syncBase();
     this.recomputeRawMass();
     this.mass.fill(1);
@@ -1095,6 +1096,73 @@ class Stone {
     const n = this.N;
     this.baseX.set(this.px);
     this.baseY.set(this.py);
+  }
+
+  /* Insert one boundary point on edge (i, i+1).  The new point lies on
+     the current, rest and base edges, so the shape and rest profile are
+     unchanged until the solver moves it.  Used for adaptive gap filling. */
+  insertBoundaryPoint(edgeIndex, t = 0.5) {
+    const n = this.N, i = edgeIndex, j = (i + 1) % n, m = n + 1;
+    const px = new Float32Array(m), py = new Float32Array(m);
+    const vx = new Float32Array(m), vy = new Float32Array(m);
+    const prevX = new Float32Array(m), prevY = new Float32Array(m);
+    const restX = new Float32Array(m), restY = new Float32Array(m);
+    const baseX = new Float32Array(m), baseY = new Float32Array(m);
+    const mass = new Float32Array(m), invMass = new Float32Array(m);
+    const areaMass = new Float32Array(m), rawMass = new Float32Array(m);
+    const insert = (src, dst, value) => {
+      for (let k = 0; k < m; k++) {
+        if (k <= i) dst[k] = src[k];
+        else if (k === i + 1) dst[k] = value;
+        else dst[k] = src[k - 1];
+      }
+    };
+    insert(this.px, px, this.px[i] + (this.px[j] - this.px[i]) * t);
+    insert(this.py, py, this.py[i] + (this.py[j] - this.py[i]) * t);
+    insert(this.vx, vx, this.vx[i] * (1 - t) + this.vx[j] * t);
+    insert(this.vy, vy, this.vy[i] * (1 - t) + this.vy[j] * t);
+    insert(this.prevX, prevX, this.prevX[i] * (1 - t) + this.prevX[j] * t);
+    insert(this.prevY, prevY, this.prevY[i] * (1 - t) + this.prevY[j] * t);
+    insert(this.restX, restX, this.restX[i] * (1 - t) + this.restX[j] * t);
+    insert(this.restY, restY, this.restY[i] * (1 - t) + this.restY[j] * t);
+    insert(this.baseX, baseX, this.baseX[i] * (1 - t) + this.baseX[j] * t);
+    insert(this.baseY, baseY, this.baseY[i] * (1 - t) + this.baseY[j] * t);
+    insert(this.mass, mass, 1);
+    insert(this.invMass, invMass, 1);
+    insert(this.areaMass, areaMass, 0);
+    insert(this.rawMass, rawMass, 1e-4);
+    this.px = px; this.py = py; this.vx = vx; this.vy = vy;
+    this.prevX = prevX; this.prevY = prevY;
+    this.restX = restX; this.restY = restY;
+    this.baseX = baseX; this.baseY = baseY;
+    this.mass = mass; this.invMass = invMass;
+    this.areaMass = areaMass; this.rawMass = rawMass;
+    this.N = m;
+    this.count = m;
+    this.boundary = new Int32Array(m);
+    this.edgeA = new Int32Array(m);
+    this.edgeB = new Int32Array(m);
+    this.edgeRest = new Float32Array(m);
+    this.edgeCount = m;
+    this.spokeRest = new Float32Array(m);
+    for (let k = 0; k < m; k++) {
+      this.boundary[k] = k;
+      this.edgeA[k] = k;
+      this.edgeB[k] = (k + 1) % m;
+      const l = (k + 1) % m;
+      this.edgeRest[k] = Math.hypot(this.restX[l] - this.restX[k], this.restY[l] - this.restY[k]);
+    }
+    let cx = 0, cy = 0;
+    for (let k = 0; k < m; k++) { cx += this.restX[k]; cy += this.restY[k]; }
+    cx /= m; cy /= m;
+    for (let k = 0; k < m; k++) {
+      this.spokeRest[k] = Math.hypot(this.restX[k] - cx, this.restY[k] - cy);
+    }
+    this.spacing = this.perimeter() / m;
+    this.collisionRadius = this.spacing * 0.52;
+    this._gx = null; this._gy = null;
+    this._prepared = false;
+    this._topologyDirty = true;
   }
 
   /* Signed mass of each vertex = two triangles (center, prev, i) and
@@ -1328,6 +1396,7 @@ class Sim {
     this.bodies = [];
     this.massNorm = 0;
     this._massDirty = true;
+    this._gapRefineTimer = 0;
     this.paletteCursor = 0;
     this.time = 0;
     this.field = 0;
@@ -1579,7 +1648,8 @@ class Sim {
 
       for (const b of this.bodies) b.buildHull();
       if (P.particleContacts) this.solveParticleContacts();
-      this.solveContactHulls();
+      for (const b of this.bodies) b.buildCollisionPoly(b.N);
+      this.solveBoundaryContacts();
       this.solveWalls();
 
       for (const b of this.bodies) {
@@ -2228,6 +2298,8 @@ class Sim {
           if (!inside && bestD2 > skin * skin) continue;
           A._touching = true;
           B._touching = true;
+          A._extContact = true;
+          B._extContact = true;
           const d = Math.sqrt(bestD2);
           let nx, ny;
           if (d > 1e-4) { nx = (x - bestX) / d; ny = (y - bestY) / d; }
@@ -2254,6 +2326,65 @@ class Sim {
       }
     }
     this.contacts.sdf = checks;
+  }
+
+  /* Adaptive mesh rule: add points to the LOWER stone on edges that face
+     empty space near another stone.  This is gap-driven, not curvature-
+     driven.  Existing projected images remain; the new vertices give the
+     solver enough resolution to move material into the empty pocket. */
+  refineGapPoints() {
+    const bodies = this.bodies;
+    if (bodies.length < 2) return;
+    let budget = 3;
+    const minGap = 2.5, maxGap = 36;
+    for (const A of bodies) {
+      if (budget <= 0) break;
+      if (A.N >= A.maxN) continue;
+      A.buildCollisionPoly(A.N);
+      const ca = A.centroid();
+      let bestEdge = -1, bestD2 = Infinity;
+      for (let e = 0; e < A.N; e++) {
+        const i = e, j = (e + 1) % A.N;
+        const mx = (A.px[i] + A.px[j]) * 0.5;
+        const my = (A.py[i] + A.py[j]) * 0.5;
+        if (Math.hypot(A.px[j] - A.px[i], A.py[j] - A.py[i]) < Math.max(5, A.spacing * 1.15)) continue;
+        for (const B of bodies) {
+          if (B === A) continue;
+          const cb = B.centroid();
+          if (ca.y <= cb.y + 3) continue; // A is the lower stone
+          const bb = B.bbox();
+          if (mx < bb.minX - maxGap || mx > bb.maxX + maxGap ||
+              my < bb.minY - maxGap || my > bb.maxY + maxGap) continue;
+          const poly = B.collisionPoly, M = B.collisionCount;
+          if (!M) continue;
+          let inside = false;
+          let d2 = Infinity;
+          for (let k = 0, p = M - 1; k < M; p = k++) {
+            const xi = poly[k * 2], yi = poly[k * 2 + 1];
+            const xj = poly[p * 2], yj = poly[p * 2 + 1];
+            if (((yi > my) !== (yj > my)) &&
+                (mx < ((xj - xi) * (my - yi)) / (yj - yi) + xi)) inside = !inside;
+            const ex = xj - xi, ey = yj - yi;
+            const l2 = ex * ex + ey * ey;
+            let t = l2 > 1e-9 ? ((mx - xi) * ex + (my - yi) * ey) / l2 : 0;
+            t = t < 0 ? 0 : t > 1 ? 1 : t;
+            const cx = xi + ex * t, cy = yi + ey * t;
+            const dd = (mx - cx) * (mx - cx) + (my - cy) * (my - cy);
+            if (dd < d2) d2 = dd;
+          }
+          if (inside) continue;
+          if (d2 >= minGap * minGap && d2 <= maxGap * maxGap && d2 < bestD2) {
+            bestD2 = d2;
+            bestEdge = e;
+          }
+        }
+      }
+      if (bestEdge >= 0) {
+        A.insertBoundaryPoint(bestEdge, 0.5);
+        this._massDirty = true;
+        budget--;
+      }
+    }
   }
 
   totalParticles() {
@@ -2563,6 +2694,7 @@ function prepareBody(b) {
   b._jit = new Float32Array(512);
   for (let i = 0; i < 512; i++) b._jit[i] = rnd() - 0.5;
   b._prepared = true;
+  b._preparedN = b.N;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2609,7 +2741,7 @@ function drawFloorShadow(b, info) {
 }
 
 function drawStone(b, t) {
-  if (!b._prepared) prepareBody(b);
+  if (!b._prepared || b._preparedN !== b.N) prepareBody(b);
   const M = b._M;
   const poly = b._poly;
   for (let i = 0; i < M; i++) {
@@ -3041,7 +3173,7 @@ function render(t) {
 
   const order = sim.bodies.slice().sort((a, b) => b.restTotalArea - a.restTotalArea);
   for (const b of order) {
-    if (!b._prepared) prepareBody(b);
+    if (!b._prepared || b._preparedN !== b.N) prepareBody(b);
     const info = polyInfo(b.resample(b._M, b._poly), b._M);
     drawFloorShadow(b, info);
   }
@@ -3342,6 +3474,15 @@ function frame(now) {
     guard++;
   }
   if (guard === 4) accum = 0;
+
+  let topologyChanged = false;
+  for (const b of sim.bodies) {
+    if (!b._prepared || b._preparedN !== b.N) {
+      prepareBody(b);
+      topologyChanged = true;
+    }
+  }
+  if (topologyChanged) rebuildVolumes();
 
   updateIntro();
   render(now / 1000);
