@@ -63,33 +63,49 @@ function polygonCentroid(pts) {
 }
 
 /* ---------- procedural stone outline (convex, boulder-like) ---------- */
-function makeOutline(radius, rng, kind) {
-  if (kind === 'G') return makeGOutline(radius, rng);
-  if (kind === 'rect') return makeRectOutline(radius, rng);
-  return rng() < 0.5 ? makeRectOutline(radius, rng) : makeGOutline(radius, rng);
-}
-
-/* Non-convex right-angled "G" (really any L/C-like notch).  No corner
-   fillet: the user's convention is a right-angled concave figure. */
-function makeGOutline(radius, rng) {
-  const w = radius * (1.45 + rng() * 0.30);
-  const h = radius * (1.35 + rng() * 0.30);
-  const t = Math.min(w, h) * (0.34 + rng() * 0.12);
-  let pts = [
-    { x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: t },
-    { x: t, y: t }, { x: t, y: h }, { x: 0, y: h }
-  ];
-  if (rng() < 0.5) pts = pts.map(p => ({ x: w - p.x, y: p.y }));
-  if (rng() < 0.5) pts = pts.map(p => ({ x: p.x, y: h - p.y }));
-  pts = subdividePolygon(pts, 96);
-  const c = polygonCentroid(pts);
+/* Random stone: superellipse base + low-frequency wobble + optional
+   radial dents.  Some stones are elongated, some are concave; every one
+   is a simple star-shaped loop with 96 boundary points. */
+function makeOutline(radius, rng) {
+  const n = 96;
+  const aspect = 0.52 + rng() * 0.78;
+  const power = 2.2 + rng() * 6.4;
   const rot = rng() * TAU;
-  const co = Math.cos(rot), si = Math.sin(rot);
-  for (const p of pts) {
-    const x = p.x - c.x, y = p.y - c.y;
-    p.x = co * x - si * y;
-    p.y = si * x + co * y;
+  const wobble = 0.025 + rng() * 0.085;
+  const harm = 2 + Math.floor(rng() * 3);
+  const phase = rng() * TAU;
+  const dentCount = rng() < 0.55 ? 1 + (rng() < 0.35 ? 1 : 0) : 0;
+  const dents = [];
+  for (let k = 0; k < dentCount; k++) {
+    dents.push({
+      angle: rng() * TAU,
+      width: 0.22 + rng() * 0.42,
+      depth: 0.18 + rng() * 0.28
+    });
   }
+  const co = Math.cos(rot), si = Math.sin(rot);
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const theta = (i / n) * TAU;
+    const ca = Math.cos(theta), sa = Math.sin(theta);
+    const ex = Math.sign(ca) * Math.pow(Math.abs(ca), 2 / power);
+    const ey = Math.sign(sa) * Math.pow(Math.abs(sa), 2 / power);
+    let r = 1 + wobble * Math.sin(harm * theta + phase)
+              + 0.45 * wobble * Math.sin((harm + 2) * theta + phase * 1.7);
+    for (const d of dents) {
+      let delta = theta - d.angle;
+      delta = Math.atan2(Math.sin(delta), Math.cos(delta));
+      if (Math.abs(delta) < d.width) {
+        const q = Math.cos((delta / d.width) * Math.PI * 0.5);
+        r *= 1 - d.depth * q * q;
+      }
+    }
+    const x = ex * radius * r;
+    const y = ey * radius * aspect * r;
+    pts.push({ x: co * x - si * y, y: si * x + co * y });
+  }
+  const c = polygonCentroid(pts);
+  for (const p of pts) { p.x -= c.x; p.y -= c.y; }
   if (polygonArea(pts) < 0) pts.reverse();
   return pts;
 }
@@ -116,31 +132,6 @@ function makeRectOutline(radius, rng) {
   for (const p of pts) { p.x -= c.x; p.y -= c.y; }
   if (polygonArea(pts) < 0) pts.reverse();
   softenCorners(pts, 0.14, 0.6);
-  return pts;
-}
-
-function makeLOutline(radius, rng) {
-  const w = radius * (1.45 + rng() * 0.30);
-  const h = radius * (1.35 + rng() * 0.30);
-  const t = Math.min(w, h) * (0.34 + rng() * 0.12);
-  let pts = [
-    { x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: t },
-    { x: t, y: t }, { x: t, y: h }, { x: 0, y: h }
-  ];
-  if (rng() < 0.5) pts = pts.map(p => ({ x: w - p.x, y: p.y }));
-  if (rng() < 0.5) pts = pts.map(p => ({ x: p.x, y: h - p.y }));
-  pts = roundPolygon(pts, 0.18, 2);
-  pts = subdividePolygon(pts, 96);
-  const c = polygonCentroid(pts);
-  const rot = rng() * TAU;
-  const co = Math.cos(rot), si = Math.sin(rot);
-  for (const p of pts) {
-    const x = p.x - c.x, y = p.y - c.y;
-    p.x = co * x - si * y;
-    p.y = si * x + co * y;
-  }
-  if (polygonArea(pts) < 0) pts.reverse();
-  softenCorners(pts, 0.16, 0.55);
   return pts;
 }
 
@@ -667,8 +658,8 @@ class Sim {
     return safe;
   }
 
-  spawnStoneAt(x, y, radius, kind) {
-    const outline = makeOutline(radius, this.rng, kind);
+  spawnStoneAt(x, y, radius) {
+    const outline = makeOutline(radius, this.rng);
     y = this.safeYForOutline(outline, x, y);
     const stone = new Stone(
       outline, x, y,
